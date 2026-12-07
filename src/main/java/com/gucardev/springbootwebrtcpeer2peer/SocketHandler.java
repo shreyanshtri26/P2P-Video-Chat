@@ -1,6 +1,4 @@
 package com.gucardev.springbootwebrtcpeer2peer;
-
-import com.corundumstudio.socketio.AckRequest;
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
 import com.corundumstudio.socketio.annotation.OnConnect;

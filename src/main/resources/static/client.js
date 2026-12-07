@@ -1009,6 +1009,19 @@ async function fetchServerInfo() {
     chipText.textContent = label;
     chip.classList.remove("d-none");
 
+    // Upgrade the IP guess to the device's real location, if the user allows it
+    navigator.geolocation?.getCurrentPosition(async ({ coords }) => {
+      try {
+        // rounded to ~1 km: enough for a place name, without sending the exact spot
+        const geo = await (await fetch("https://api.bigdatacloud.net/data/reverse-geocode-client" +
+          `?latitude=${coords.latitude.toFixed(2)}&longitude=${coords.longitude.toFixed(2)}&localityLanguage=en`)).json();
+        const place = geo.city || geo.locality;
+        if (place) badgeText.textContent = chipText.textContent = `${place}, ${geo.countryCode}`;
+      } catch (e) {
+        console.warn("Could not name the location:", e);
+      }
+    }, e => console.warn("Location not shared:", e.message));
+
   } catch {
     if (badge) {
       badge.classList.add("offline");

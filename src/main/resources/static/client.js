@@ -148,7 +148,7 @@ function pinElement(el) {
   }
   
   miniPips.forEach((pip, index) => {
-    pip.style.right = `${20 + index * 190}px`;
+    pip.style.right = `calc(12px + ${index} * (var(--pip-w) + 8px))`;
     pip.style.bottom = "110px";
     pip.style.left = "auto";
     pip.style.top = "auto";

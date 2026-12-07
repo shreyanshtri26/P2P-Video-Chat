@@ -1313,3 +1313,26 @@ a.share-link-btn { text-decoration: none; }
 
 /* Keep the peer name above the bottom control bar */
 .video-tile:not(.mini-pip) .tile-label { bottom: 96px; left: 16px; font-size: 14px; }
+
+/* ── Mobile fit (keep last so it wins over the rules above) ── */
+.call-screen { --pip-w: 180px; }
+.call-screen.has-pinned .mini-pip { width: var(--pip-w) !important; }
+@media (max-width: 768px) {
+  .call-screen { --pip-w: 96px; }
+  .shortcuts-guide { display: none; }
+  /* 16px stops iOS zooming the page when an input is focused */
+  .join-input, .chat-input-wrapper input, .device-select { font-size: 16px; }
+  .chat-input-wrapper { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  .device-selectors { flex-direction: column; }
+  .call-controls { padding-left: 8px; padding-right: 8px; }
+  .ctrl-left, .ctrl-center { gap: 4px; }
+  .ctrl-right { display: none; }
+  .ctrl-btn, #btnShareCall { width: min(40px, 10.5vw); height: min(40px, 10.5vw); }
+  .ctrl-btn-inner { font-size: 16px; }
+}
+@media (orientation: portrait) and (max-width: 768px) {
+  .video-grid[data-peers="2"] { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+}
+.pip-overlay { max-width: calc(100% - 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

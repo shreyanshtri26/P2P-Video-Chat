@@ -50,9 +50,11 @@ public class SocketHandler {
   }
 
   @OnEvent("joinRoom")
-  public void onJoinRoom(SocketIOClient client, String room) {
-    int connectedClients = server.getRoomOperations(room).getClients().size();
+  public synchronized void onJoinRoom(SocketIOClient client, String room) {
     String clientId = client.getSessionId().toString();
+    // A repeated join from the same client must not count itself as a peer
+    client.leaveRoom(room);
+    int connectedClients = server.getRoomOperations(room).getClients().size();
 
     if (connectedClients >= MAX_ROOM_SIZE) {
       client.sendEvent("full", room);

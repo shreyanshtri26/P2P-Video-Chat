@@ -1336,3 +1336,23 @@ a.share-link-btn { text-decoration: none; }
   .video-grid[data-peers="2"] { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
 }
 .pip-overlay { max-width: calc(100% - 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.captions {
+  position: absolute;
+  bottom: 140px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(0,0,0,0.78);
+  font-size: 18px;
+  text-align: center;
+  z-index: 35;
+  pointer-events: none;
+}
+@media (max-width: 480px) {
+  .ctrl-btn, #btnShareCall { width: min(40px, 9vw); height: min(40px, 9vw); }
+  .captions { font-size: 15px; }
+}

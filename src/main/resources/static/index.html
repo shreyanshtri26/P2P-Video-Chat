@@ -78,6 +78,12 @@
         <h1 class="join-title">Join a Meeting</h1>
         <p class="join-subtitle">Secure, end-to-end P2P video calling</p>
 
+        <div class="input-wrapper room-input">
+          <i class="bi bi-person input-icon"></i>
+          <input id="userName" type="text" class="join-input" placeholder="Your name (optional)" aria-label="Your name"
+            maxlength="30" autocomplete="nickname" spellcheck="false">
+        </div>
+
         <!-- Tabs -->
         <div class="tab-container">
           <button class="tab-btn active" data-tab="create">
@@ -88,12 +94,6 @@
             <i class="bi bi-arrow-right-circle-fill me-2"></i>
             Join Room
           </button>
-        </div>
-
-        <div class="input-wrapper room-input">
-          <i class="bi bi-person input-icon"></i>
-          <input id="userName" type="text" class="join-input" placeholder="Your name (optional)" aria-label="Your name"
-            maxlength="30" autocomplete="nickname" spellcheck="false">
         </div>
 
         <div class="input-wrapper room-input">

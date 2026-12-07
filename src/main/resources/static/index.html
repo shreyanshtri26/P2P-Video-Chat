@@ -18,7 +18,7 @@
   <!-- Icons -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
 
-  <link rel="stylesheet" type="text/css" href="style.css?v=25" />
+  <link rel="stylesheet" type="text/css" href="style.css?v=27" />
 </head>
 
 <body>
@@ -198,6 +198,14 @@
       <button id="btnShareMore" class="share-link-btn d-none"><i class="bi bi-three-dots me-2"></i>More apps</button>
     </div>
 
+    <!-- Device panel: the lobby dropdowns are moved in here on joining -->
+    <div id="devicePanel" class="share-panel device-panel d-none">
+      <div class="share-head">
+        <span>Microphone &amp; camera</span>
+        <button id="closeDevices" class="chat-close-btn" aria-label="Close">&times;</button>
+      </div>
+    </div>
+
     <div id="captions" class="captions d-none" aria-live="polite"></div>
 
     <!-- Shortcuts Guide -->
@@ -269,6 +277,14 @@
           <span class="ctrl-label">Flip</span>
         </div>
 
+        <!-- Mic / camera selection -->
+        <div class="ctrl-btn-wrap">
+          <button id="btnDevices" class="ctrl-btn ctrl-neutral" title="Change microphone or camera" aria-label="Change microphone or camera">
+            <span class="ctrl-btn-inner"><i class="bi bi-gear-fill"></i></span>
+          </button>
+          <span class="ctrl-label">Devices</span>
+        </div>
+
         <!-- Chat Toggle -->
         <div class="ctrl-btn-wrap">
           <button id="toggleChat" class="ctrl-btn ctrl-neutral" title="Toggle Chat">
@@ -336,7 +352,7 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/2.2.0/socket.io.js"></script>
-  <script src="client.js?v=25"></script>
+  <script src="client.js?v=27"></script>
 </body>
 
 </html>

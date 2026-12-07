@@ -373,8 +373,56 @@ function stopPreview() {
   cancelAnimationFrame(previewAnimFrame);
 }
 
-audioSelect.addEventListener("change", () => { stopPreview(); startPreview(); });
-videoSelect.addEventListener("change", () => { stopPreview(); startPreview(); });
+const onDeviceChange = kind => () => {
+  if (roomName) return switchDevice(kind);
+  stopPreview();
+  startPreview();
+};
+audioSelect.addEventListener("change", onDeviceChange("audio"));
+videoSelect.addEventListener("change", onDeviceChange("video"));
+
+// Swap the mic or camera mid-call without reconnecting anyone
+async function switchDevice(kind) {
+  if (!localStream) return;
+  const select = kind === "audio" ? audioSelect : videoSelect;
+  const old = localStream.getTracks().find(t => t.kind === kind);
+  const open = async id => (await navigator.mediaDevices.getUserMedia(
+    { [kind]: buildConstraints(id, id)[kind] })).getTracks()[0];
+
+  const oldId = old?.getSettings().deviceId;
+  old?.stop(); // many phones can't open a second camera while the first is live
+  let track;
+  try {
+    track = await open(select.value);
+  } catch (e) {
+    console.warn("Could not switch device:", e);
+    showToast("Couldn't use that device", "bi-exclamation-circle");
+    track = await open(oldId).catch(() => null);
+    if (!track) return;
+  }
+  track.enabled = kind === "audio" ? micEnabled : camEnabled;
+  if (old) localStream.removeTrack(old);
+  localStream.addTrack(track);
+
+  // while screen sharing, keep sending the screen (and its sound)
+  const screenHasIt = screenStream?.getTracks().some(t => t.kind === kind);
+  if (kind === "audio" && originalAudioTrack) originalAudioTrack = track;
+  if (!screenHasIt) {
+    peers.forEach(pc => {
+      const sender = pc.getSenders().find(s => s.track?.kind === kind);
+      sender?.replaceTrack(track).catch(e => console.warn("Could not send new device:", e));
+    });
+  }
+  if (!old && peers.size) showToast("Leave and rejoin so others receive this device", "bi-info-circle");
+  if (!screenStream) localVideo.srcObject = localStream;
+  if (kind === "audio") startCallAudioAnalyser(localStream);
+}
+
+$("btnDevices").onclick = () => {
+  $("sharePanel").classList.add("d-none");
+  if (!$("devicePanel").classList.toggle("d-none")) enumerateDevices(); // picks up newly plugged-in devices
+};
+$("closeDevices").onclick = () => $("devicePanel").classList.add("d-none");
 
 previewToggleMic.addEventListener("click", () => {
   micEnabled = !micEnabled;
@@ -750,6 +798,7 @@ async function joinRoom(roomCode) {
   $("shareTelegram").href = `https://t.me/share/url?url=${url}&text=${text}`;
   $("shareEmail").href    = `mailto:?subject=${encodeURIComponent("Join my video call on Voceo")}&body=${text}%20${url}`;
   stopPreview();
+  $("devicePanel").append(document.querySelector(".device-selectors"));
   divRoomConfig.classList.add("d-none");
   roomDiv.classList.remove("d-none");
   showControls();
@@ -808,6 +857,7 @@ async function copyMeetingLink(room) {
 
 if (btnShareCall) {
   btnShareCall.onclick = () => {
+    $("devicePanel").classList.add("d-none");
     $("sharePanel").classList.toggle("d-none");
   };
 }
@@ -1186,21 +1236,32 @@ function showCaption({ fromId, name, message }) {
   captionTimer = setTimeout(() => captionBox.classList.add("d-none"), 4000);
 }
 
-function startRecognition() {
+function startRecognition(lang = navigator.language) {
   recognizer = new Recognition();
   recognizer.continuous = true;
-  recognizer.lang = navigator.language;
+  recognizer.lang = lang;
+  let failed = false;
   recognizer.onresult = e => {
     const text = e.results[e.results.length - 1][0].transcript.trim();
     if (text && micEnabled) socket.emit("chatMessage", { room: roomName, name: myName, message: text, caption: true });
   };
   recognizer.onerror = e => {
-    if (["not-allowed", "service-not-allowed", "language-not-supported", "network"].includes(e.error)) {
-      setCaptions(false);
-      showToast("Captions aren't available in this browser", "bi-exclamation-circle");
-    }
+    const reason = {
+      "network": "the browser's speech service is unreachable (Brave and some browsers block it)",
+      "not-allowed": "microphone or speech permission is blocked",
+      "service-not-allowed": "this browser or device has speech recognition turned off",
+      "language-not-supported": "your language isn't supported",
+      "audio-capture": "no microphone is available to caption"
+    }[e.error];
+    if (!reason) return; // "no-speech" and "aborted" are normal; onend restarts
+    failed = true;
+    if (e.error === "language-not-supported" && lang !== "en-US") return startRecognition("en-US");
+    // CC stays on, so other people's captions still show
+    showToast(`Can't caption your voice: ${reason}`, "bi-exclamation-circle");
   };
-  recognizer.onend = () => { if (captionsOn) setTimeout(() => captionsOn && startRecognition(), 300); }; // stops after silence
+  recognizer.onend = () => { // stops by itself after silence
+    if (!failed) setTimeout(() => captionsOn && startRecognition(lang), 300);
+  };
   recognizer.start();
 }
 

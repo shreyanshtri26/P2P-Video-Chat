@@ -89,13 +89,14 @@ const buildConstraints = (audioDeviceId, videoDeviceId) => ({
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
+    channelCount: 1,
     sampleRate: 48000
   },
   video: {
     deviceId: videoDeviceId ? { exact: videoDeviceId } : undefined,
-    width:     { ideal: 1280, min: 640 },
-    height:    { ideal: 720,  min: 360 },
-    frameRate: { ideal: 30,   min: 15 },
+    width:     { ideal: 1280 },
+    height:    { ideal: 720 },
+    frameRate: { ideal: 30 },
     facingMode: "user"
   }
 });
@@ -109,7 +110,7 @@ const socketUrl = isDev
 const socket = io.connect(socketUrl, {
   transports: ['websocket', 'polling'],
   reconnection: true,
-  reconnectionAttempts: 5,
+  reconnectionAttempts: Infinity, // a sleeping free host can take a minute to wake
   reconnectionDelay: 1000
 });
 const on = (name, cb) => socket.on(name, cb);
@@ -196,6 +197,10 @@ function addVideoTile(peerId, stream) {
   
   videoGrid.appendChild(tile);
   updateGrid();
+  video.play().catch(() => {
+    showToast("Tap anywhere to start sound and video", "bi-volume-up-fill");
+    document.addEventListener("click", () => video.play(), { once: true });
+  });
 
   // If a video is pinned, update layouts for the newly joined peer
   if (pinnedElement) {
@@ -253,9 +258,12 @@ function createPeerConnection(peerId) {
   const pc = new RTCPeerConnection(iceServers);
   peers.set(peerId, pc);
 
-  // Add all local tracks to this connection
+  // Add all local tracks to this connection (the shared screen replaces the camera)
   if (localStream) {
-    localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+    localStream.getTracks().forEach(t => {
+      const screen = t.kind === "video" && screenStream?.getVideoTracks()[0];
+      pc.addTrack(screen || t, localStream);
+    });
   }
 
   // Send ICE candidates addressed to this specific peer
@@ -273,18 +281,38 @@ function createPeerConnection(peerId) {
   };
 
   // Incoming remote stream → create a video tile
-  pc.ontrack = e => {
-    addVideoTile(peerId, e.streams[0]);
+  const remote = new MediaStream();
+  const showPeer = () => {
+    addVideoTile(peerId, remote);
     if (!timerInterval) startTimer();
+  };
+  pc.ontrack = e => {
+    remote.addTrack(e.track);
+    showPeer();
   };
 
   pc.oniceconnectionstatechange = () => {
-    if (pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed") {
+    if (pc.iceConnectionState === "connected") {
+      showPeer();
+      tuneSenders();
+    } else if (pc.iceConnectionState === "failed") {
+      showToast(`Couldn't connect to ${nameOf(peerId)}: a network is blocking the direct link`, "bi-exclamation-triangle-fill");
       closePeer(peerId);
     }
   };
 
   return pc;
+}
+
+// Raise the encoder limits; video budget is split because each peer gets its own upload
+function tuneSenders() {
+  peers.forEach(pc => pc.getSenders().forEach(sender => {
+    if (!sender.track) return;
+    const params = sender.getParameters();
+    if (!params.encodings?.length) return;
+    params.encodings[0].maxBitrate = sender.track.kind === "audio" ? 64000 : Math.round(2500000 / peers.size);
+    sender.setParameters(params).catch(e => console.warn("Could not tune quality:", e));
+  }));
 }
 
 function closePeer(peerId) {
@@ -305,12 +333,15 @@ async function enumerateDevices() {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const audios = devices.filter(d => d.kind === "audioinput");
     const videos = devices.filter(d => d.kind === "videoinput");
+    const chosen = [audioSelect.value, videoSelect.value];
     audioSelect.innerHTML = audios.map((d, i) =>
       `<option value="${d.deviceId}">${d.label || `Microphone ${i + 1}`}</option>`
     ).join("") || `<option value="">Default Microphone</option>`;
     videoSelect.innerHTML = videos.map((d, i) =>
       `<option value="${d.deviceId}">${d.label || `Camera ${i + 1}`}</option>`
     ).join("") || `<option value="">Default Camera</option>`;
+    if (audios.some(d => d.deviceId === chosen[0])) audioSelect.value = chosen[0];
+    if (videos.some(d => d.deviceId === chosen[1])) videoSelect.value = chosen[1];
   } catch (err) {
     console.warn("Could not enumerate devices:", err);
   }
@@ -325,6 +356,7 @@ async function startPreview() {
     previewStream = await navigator.mediaDevices.getUserMedia(
       buildConstraints(audioSelect.value, videoSelect.value)
     );
+    if (roomName) return stopPreview(); // joined while the camera was still opening
     previewVideo.srcObject = previewStream;
     startPreviewAudioAnalyser(previewStream);
     await enumerateDevices();
@@ -536,6 +568,7 @@ btnScreenShare.addEventListener("click", async () => {
       showToast("Screen sharing started (with audio)", "bi-display");
     } catch (err) {
       console.warn("Screen share cancelled or failed", err);
+      if (err.name === "NotAllowedError") return;
       // If audio is denied, try without audio
       try {
         screenStream = await navigator.mediaDevices.getDisplayMedia({
@@ -660,13 +693,23 @@ async function acquireStream() {
   try {
     localStream = await navigator.mediaDevices.getUserMedia(
       buildConstraints(audioSelect.value, videoSelect.value)
-    );
+    ).catch(() => navigator.mediaDevices.getUserMedia({ audio: true, video: true }))
+     .catch(() => navigator.mediaDevices.getUserMedia({ audio: true }))
+     .catch(() => navigator.mediaDevices.getUserMedia({ video: true }));
     localVideo.srcObject = localStream;
     localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
     localStream.getVideoTracks().forEach(t => t.enabled = camEnabled);
-    if (!micEnabled) btnToggleAudio.className = "ctrl-btn ctrl-muted";
-    if (!camEnabled) btnToggleVideo.className = "ctrl-btn ctrl-muted";
-    startCallAudioAnalyser(localStream);
+    if (!localStream.getAudioTracks().length) micEnabled = false;
+    if (!localStream.getVideoTracks().length) camEnabled = false;
+    if (!micEnabled) {
+      btnToggleAudio.className = "ctrl-btn ctrl-muted";
+      $("audioIcon").className = "bi bi-mic-mute-fill";
+    }
+    if (!camEnabled) {
+      btnToggleVideo.className = "ctrl-btn ctrl-muted";
+      $("videoIcon").className = "bi bi-camera-video-off-fill";
+    }
+    if (localStream.getAudioTracks().length) startCallAudioAnalyser(localStream);
   } catch (e) {
     showToast("Camera/Mic access denied", "bi-exclamation-circle");
     console.error(e);
@@ -694,9 +737,9 @@ $("btnRandom").onclick = () => { roomNameInput.value = generateRoomCode(); syncR
 //  JOIN
 // ═══════════════════════════════════════════════════════════
 
-function joinRoom(roomCode) {
+async function joinRoom(roomCode) {
   if (!roomCode) { showToast("Please enter a room name", "bi-exclamation-circle"); return; }
-  roomName = roomCode;
+  roomName = roomCode.toUpperCase(); // "abc" and "ABC" are the same room
   myName = $("userName").value.trim() || `Guest-${Math.floor(1000 + Math.random() * 9000)}`;
   $("selfLabel").textContent = `${myName} (You)`;
   ctrlRoomName.textContent  = roomName;
@@ -707,10 +750,11 @@ function joinRoom(roomCode) {
   $("shareTelegram").href = `https://t.me/share/url?url=${url}&text=${text}`;
   $("shareEmail").href    = `mailto:?subject=${encodeURIComponent("Join my video call on Voceo")}&body=${text}%20${url}`;
   stopPreview();
-  socket.emit("joinRoom", roomName);
   divRoomConfig.classList.add("d-none");
   roomDiv.classList.remove("d-none");
   showControls();
+  await acquireStream();
+  socket.emit("joinRoom", roomName);
 }
 
 if (btnConnect) {
@@ -726,7 +770,7 @@ if (btnCreateRoom) {
     const roomCode = roomNameInput.value.trim();
     roomNameInput.value = roomCode;
     joinRoom(roomCode);
-    showToast(`Room created: ${roomCode}`, "bi-plus-circle-fill");
+    showToast(`Room created: ${roomName}`, "bi-plus-circle-fill");
   };
 }
 
@@ -785,6 +829,13 @@ if (navigator.share) {
 //  SIGNALLING — MESH EVENTS
 // ═══════════════════════════════════════════════════════════
 
+// After a dropped socket reconnects, rebuild the room from scratch
+on("reconnect", () => {
+  if (!roomName || !myId) return; // a first join is already queued by socket.io
+  [...peers.keys()].forEach(closePeer);
+  socket.emit("joinRoom", roomName);
+});
+
 // First person in the room
 on("created", async (clientId) => {
   myId = clientId;
@@ -800,6 +851,9 @@ on("joined", async (data) => {
   // The new joiner always initiates offers to every existing peer
   for (const peerId of data.peers) {
     const pc = createPeerConnection(peerId);
+    for (const kind of ["audio", "video"]) {
+      if (!pc.getSenders().some(s => s.track?.kind === kind)) pc.addTransceiver(kind, { direction: "recvonly" });
+    }
     try {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -1079,6 +1133,7 @@ chatInput.addEventListener("keydown", e => {
 });
 
 on("chatMessage", (payload) => {
+  if (payload.caption) return showCaption(payload);
   const isMe = payload.fromId === myId;
   const msgEl = document.createElement("div");
   msgEl.className = `chat-msg ${isMe ? "me" : ""}`;
@@ -1113,11 +1168,65 @@ on("chatMessage", (payload) => {
 });
 
 // ═══════════════════════════════════════════════════════════
+//  LIVE CAPTIONS (off by default)
+// ═══════════════════════════════════════════════════════════
+// Each person's browser transcribes their own mic, only while their CC is on.
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const btnCaptions = $("btnCaptions");
+const captionBox  = $("captions");
+let captionsOn = false, recognizer = null, captionTimer;
+
+function showCaption({ fromId, name, message }) {
+  if (!captionsOn) return;
+  rememberName(fromId, name);
+  captionBox.textContent = `${fromId === myId ? "You" : nameOf(fromId)}: ${message}`;
+  captionBox.classList.remove("d-none");
+  clearTimeout(captionTimer);
+  captionTimer = setTimeout(() => captionBox.classList.add("d-none"), 4000);
+}
+
+function startRecognition() {
+  recognizer = new Recognition();
+  recognizer.continuous = true;
+  recognizer.lang = navigator.language;
+  recognizer.onresult = e => {
+    const text = e.results[e.results.length - 1][0].transcript.trim();
+    if (text && micEnabled) socket.emit("chatMessage", { room: roomName, name: myName, message: text, caption: true });
+  };
+  recognizer.onerror = e => {
+    if (["not-allowed", "service-not-allowed", "language-not-supported", "network"].includes(e.error)) {
+      setCaptions(false);
+      showToast("Captions aren't available in this browser", "bi-exclamation-circle");
+    }
+  };
+  recognizer.onend = () => { if (captionsOn) setTimeout(() => captionsOn && startRecognition(), 300); }; // stops after silence
+  recognizer.start();
+}
+
+function setCaptions(value) {
+  captionsOn = value;
+  btnCaptions.className = `ctrl-btn ${value ? "ctrl-active" : "ctrl-neutral"}`;
+  btnCaptions.setAttribute("aria-pressed", value);
+  if (!value) captionBox.classList.add("d-none");
+  recognizer?.abort();
+  recognizer = null;
+  if (value && Recognition) startRecognition();
+}
+
+btnCaptions.addEventListener("click", () => {
+  setCaptions(!captionsOn);
+  if (captionsOn) showToast(Recognition
+    ? "Captions on. Others need CC on to be captioned"
+    : "You can read captions, but this browser can't caption your voice", "bi-badge-cc");
+});
+
+// ═══════════════════════════════════════════════════════════
 //  KEYBOARD SHORTCUTS
 // ═══════════════════════════════════════════════════════════
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!roomName || e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
 
   const k = e.key.toLowerCase();
   if (k === 'm') {

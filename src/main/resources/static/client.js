@@ -2,12 +2,14 @@
    VOCEO — client.js   (Full-Mesh P2P, up to 4 participants)
 ============================================================ */
 
-const LOCAL_IP_ADDRESS = "192.168.1.6"; // used only in local dev
+const LOCAL_IP_ADDRESS = window.location.hostname; // used only in local dev
 
 // ── DOM helpers ───────────────────────────────────────────
 const $ = id => document.getElementById(id);
 
 const btnConnect       = $("btnConnect");
+const btnShareLink     = $("btnShareLink");
+const btnShareCall     = $("btnShareCall");
 const btnToggleVideo   = $("toggleVideo");
 const btnToggleAudio   = $("toggleAudio");
 const btnFullscreen    = $("btnFullscreen");
@@ -66,7 +68,8 @@ const getIceServers = () => {
     { urls: "stun:stun3.l.google.com:19302" },
     { urls: "stun:stun4.l.google.com:19302" }
   ];
-  if (window.location.port === "8080") {
+  // Only add local TURN server if explicitly configured
+  if (window.location.port === "8080" && LOCAL_IP_ADDRESS !== "localhost" && LOCAL_IP_ADDRESS !== "127.0.0.1") {
     baseServers.push({ urls: `stun:${LOCAL_IP_ADDRESS}:3478` });
     baseServers.push({ urls: `turn:${LOCAL_IP_ADDRESS}:3478`, username: "username", credential: "password" });
   }
@@ -98,7 +101,12 @@ const socketUrl = isDev
   ? `${window.location.protocol}//${window.location.hostname}:8000`
   : `${window.location.protocol}//${window.location.host}`;
 
-const socket = io.connect(socketUrl);
+const socket = io.connect(socketUrl, {
+  transports: ['websocket', 'polling'],
+  reconnection: true,
+  reconnectionAttempts: 5,
+  reconnectionDelay: 1000
+});
 const on = (name, cb) => socket.on(name, cb);
 
 // ═══════════════════════════════════════════════════════════
@@ -468,6 +476,7 @@ btnFlip.addEventListener("click", () => {
 
 let screenSharing = false;
 let screenStream = null;
+let originalAudioTrack = null; // Store original audio track to restore later
 
 btnScreenShare.addEventListener("click", async () => {
   if (!screenSharing) {
@@ -477,15 +486,36 @@ btnScreenShare.addEventListener("click", async () => {
           width: { ideal: 1920 },
           height: { ideal: 1080 },
           frameRate: { ideal: 30 }
-        }
+        },
+        audio: true // Request audio sharing (for YouTube videos, etc.)
       });
-      const screenTrack = screenStream.getVideoTracks()[0];
+
+      const screenVideoTrack = screenStream.getVideoTracks()[0];
+      const screenAudioTrack = screenStream.getAudioTracks()[0];
+
+      // Store original audio track if screen sharing includes audio
+      if (screenAudioTrack && localStream) {
+        originalAudioTrack = localStream.getAudioTracks()[0];
+      }
 
       peers.forEach((pc, peerId) => {
         const senders = pc.getSenders();
+
+        // Replace video track
         const videoSender = senders.find(s => s.track && s.track.kind === "video");
-        if (videoSender) {
-          videoSender.replaceTrack(screenTrack);
+        if (videoSender && screenVideoTrack) {
+          videoSender.replaceTrack(screenVideoTrack);
+        }
+
+        // Replace audio track if screen sharing includes audio
+        if (screenAudioTrack) {
+          const audioSender = senders.find(s => s.track && s.track.kind === "audio");
+          if (audioSender) {
+            audioSender.replaceTrack(screenAudioTrack);
+          } else {
+            // If no audio sender exists, add the screen audio track
+            pc.addTrack(screenAudioTrack, screenStream);
+          }
         }
       });
 
@@ -493,13 +523,45 @@ btnScreenShare.addEventListener("click", async () => {
       btnScreenShare.className = "ctrl-btn ctrl-active";
       screenSharing = true;
 
-      screenTrack.onended = () => {
+      // Stop sharing when user clicks "Stop sharing" in browser
+      screenVideoTrack.onended = () => {
         stopScreenSharing();
       };
 
-      showToast("Screen sharing started", "bi-display");
+      showToast("Screen sharing started (with audio)", "bi-display");
     } catch (err) {
       console.warn("Screen share cancelled or failed", err);
+      // If audio is denied, try without audio
+      try {
+        screenStream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30 }
+          }
+        });
+        const screenTrack = screenStream.getVideoTracks()[0];
+
+        peers.forEach((pc, peerId) => {
+          const senders = pc.getSenders();
+          const videoSender = senders.find(s => s.track && s.track.kind === "video");
+          if (videoSender) {
+            videoSender.replaceTrack(screenTrack);
+          }
+        });
+
+        localVideo.srcObject = screenStream;
+        btnScreenShare.className = "ctrl-btn ctrl-active";
+        screenSharing = true;
+
+        screenTrack.onended = () => {
+          stopScreenSharing();
+        };
+
+        showToast("Screen sharing started (video only)", "bi-display");
+      } catch (retryErr) {
+        console.warn("Screen share retry failed", retryErr);
+      }
     }
   } else {
     stopScreenSharing();
@@ -511,19 +573,32 @@ function stopScreenSharing() {
     screenStream.getTracks().forEach(t => t.stop());
     screenStream = null;
   }
+
   const videoTrack = localStream ? localStream.getVideoTracks()[0] : null;
-  if (videoTrack) {
-    peers.forEach((pc, peerId) => {
-      const senders = pc.getSenders();
-      const videoSender = senders.find(s => s.track && s.track.kind === "video");
-      if (videoSender) {
-        videoSender.replaceTrack(videoTrack);
+  const audioTrack = originalAudioTrack || (localStream ? localStream.getAudioTracks()[0] : null);
+
+  peers.forEach((pc, peerId) => {
+    const senders = pc.getSenders();
+
+    // Restore video track
+    const videoSender = senders.find(s => s.track && s.track.kind === "video");
+    if (videoSender && videoTrack) {
+      videoSender.replaceTrack(videoTrack);
+    }
+
+    // Restore audio track
+    if (audioTrack) {
+      const audioSender = senders.find(s => s.track && s.track.kind === "audio");
+      if (audioSender) {
+        audioSender.replaceTrack(audioTrack);
       }
-    });
-  }
+    }
+  });
+
   localVideo.srcObject = localStream;
   btnScreenShare.className = "ctrl-btn ctrl-neutral";
   screenSharing = false;
+  originalAudioTrack = null;
   showToast("Screen sharing stopped", "bi-display");
 }
 
@@ -597,18 +672,75 @@ async function acquireStream() {
 //  JOIN
 // ═══════════════════════════════════════════════════════════
 
-btnConnect.onclick = () => {
-  const val = roomNameInput.value.trim();
-  if (!val) { showToast("Please enter a room name", "bi-exclamation-circle"); return; }
-  roomName = val;
-  ctrlRoomName.textContent  = roomName;
-  roomLabel.textContent     = roomName;
-  stopPreview();
-  socket.emit("joinRoom", roomName);
-  divRoomConfig.classList.add("d-none");
-  roomDiv.classList.remove("d-none");
-  showControls();
-};
+if (btnConnect) {
+  btnConnect.onclick = () => {
+    const val = roomNameInput.value.trim();
+    if (!val) { showToast("Please enter a room name", "bi-exclamation-circle"); return; }
+    roomName = val;
+    ctrlRoomName.textContent  = roomName;
+    roomLabel.textContent     = roomName;
+    stopPreview();
+    socket.emit("joinRoom", roomName);
+    divRoomConfig.classList.add("d-none");
+    roomDiv.classList.remove("d-none");
+    showControls();
+  };
+}
+
+// Share link functionality
+async function shareMeetingLink(roomName) {
+  const shareUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(roomName)}`;
+  const shareTitle = "Join my video call on Voceo";
+  const shareText = `Join my video call! Room: ${roomName}`;
+
+  // Try Web Share API first (native sharing on mobile - WhatsApp, Email, etc.)
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: shareTitle,
+        text: shareText,
+        url: shareUrl
+      });
+      showToast("Link shared successfully!", "bi-check-circle");
+      return;
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn("Web Share API failed, falling back to clipboard", err);
+      }
+    }
+  }
+
+  // Fallback: Copy to clipboard
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    showToast("Link copied to clipboard!", "bi-clipboard-check");
+  } catch (err) {
+    // Fallback for older browsers
+    const textArea = document.createElement("textarea");
+    textArea.value = shareUrl;
+    document.body.appendChild(textArea);
+    textArea.select();
+    document.execCommand("copy");
+    document.body.removeChild(textArea);
+    showToast("Link copied to clipboard!", "bi-clipboard-check");
+  }
+}
+
+if (btnShareLink) {
+  btnShareLink.onclick = () => {
+    const val = roomNameInput.value.trim();
+    if (!val) { showToast("Please enter a room name first", "bi-exclamation-circle"); return; }
+    shareMeetingLink(val);
+  };
+}
+
+if (btnShareCall) {
+  btnShareCall.onclick = () => {
+    if (roomName) {
+      shareMeetingLink(roomName);
+    }
+  };
+}
 
 // ═══════════════════════════════════════════════════════════
 //  SIGNALLING — MESH EVENTS
@@ -755,6 +887,20 @@ window.addEventListener("DOMContentLoaded", () => {
     if (e.key === "Enter") btnConnect.click();
   });
   fetchServerInfo();
+
+  // Check for room parameter in URL
+  const urlParams = new URLSearchParams(window.location.search);
+  const roomParam = urlParams.get('room');
+
+  if (roomParam) {
+    roomNameInput.value = roomParam;
+    // Auto-join if room is provided in URL
+    setTimeout(() => {
+      if (btnConnect) {
+        btnConnect.click();
+      }
+    }, 500);
+  }
 });
 
 // ═══════════════════════════════════════════════════════════
@@ -897,7 +1043,11 @@ document.addEventListener("keydown", (e) => {
   } else if (k === 'c') {
     $("toggleChat").click();
   } else if (k === 's') {
-    $("btnScreenShare").click();
+    if (roomName) {
+      shareMeetingLink(roomName);
+    } else {
+      $("btnScreenShare").click();
+    }
   } else if (k === 'l') {
     window.location.reload();
   }

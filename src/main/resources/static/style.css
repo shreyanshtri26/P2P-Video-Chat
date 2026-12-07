@@ -253,6 +253,29 @@ body {
 }
 .join-btn:active { transform: translateY(0); }
 
+.share-link-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 12px;
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.15s, border-color 0.2s;
+}
+.share-link-btn:hover {
+  background: var(--surface3);
+  border-color: rgba(255,255,255,0.15);
+  transform: translateY(-1px);
+}
+.share-link-btn:active { transform: translateY(0); }
+
 .join-hint {
   margin-top: 18px;
   font-size: 12px;
@@ -571,7 +594,7 @@ body {
 }
 
 .ctrl-section { display: flex; align-items: center; gap: 8px; }
-.ctrl-left  { flex: 1; }
+.ctrl-left  { flex: 1; gap: 12px; }
 .ctrl-center{ flex: 0; gap: 12px; }
 .ctrl-right { flex: 1; justify-content: flex-end; }
 
@@ -622,6 +645,15 @@ body {
 
 .ctrl-leave   { background: var(--red); color: #fff; }
 .ctrl-leave:hover { background: var(--red-h); box-shadow: 0 0 18px rgba(234,67,53,0.4); }
+
+/* Smaller share button in controls left */
+#btnShareCall {
+  width: 36px;
+  height: 36px;
+}
+#btnShareCall .ctrl-btn-inner {
+  font-size: 16px;
+}
 
 .ctrl-label {
   font-size: 11px;

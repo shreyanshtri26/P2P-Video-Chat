@@ -1186,21 +1186,32 @@ function showCaption({ fromId, name, message }) {
   captionTimer = setTimeout(() => captionBox.classList.add("d-none"), 4000);
 }
 
-function startRecognition() {
+function startRecognition(lang = navigator.language) {
   recognizer = new Recognition();
   recognizer.continuous = true;
-  recognizer.lang = navigator.language;
+  recognizer.lang = lang;
+  let failed = false;
   recognizer.onresult = e => {
     const text = e.results[e.results.length - 1][0].transcript.trim();
     if (text && micEnabled) socket.emit("chatMessage", { room: roomName, name: myName, message: text, caption: true });
   };
   recognizer.onerror = e => {
-    if (["not-allowed", "service-not-allowed", "language-not-supported", "network"].includes(e.error)) {
-      setCaptions(false);
-      showToast("Captions aren't available in this browser", "bi-exclamation-circle");
-    }
+    const reason = {
+      "network": "the browser's speech service is unreachable (Brave and some browsers block it)",
+      "not-allowed": "microphone or speech permission is blocked",
+      "service-not-allowed": "this browser or device has speech recognition turned off",
+      "language-not-supported": "your language isn't supported",
+      "audio-capture": "no microphone is available to caption"
+    }[e.error];
+    if (!reason) return; // "no-speech" and "aborted" are normal; onend restarts
+    failed = true;
+    if (e.error === "language-not-supported" && lang !== "en-US") return startRecognition("en-US");
+    // CC stays on, so other people's captions still show
+    showToast(`Can't caption your voice: ${reason}`, "bi-exclamation-circle");
   };
-  recognizer.onend = () => { if (captionsOn) setTimeout(() => captionsOn && startRecognition(), 300); }; // stops after silence
+  recognizer.onend = () => { // stops by itself after silence
+    if (!failed) setTimeout(() => captionsOn && startRecognition(lang), 300);
+  };
   recognizer.start();
 }
 

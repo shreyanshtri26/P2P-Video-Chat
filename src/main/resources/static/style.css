@@ -1356,3 +1356,10 @@ a.share-link-btn { text-decoration: none; }
   .ctrl-btn, #btnShareCall { width: min(40px, 9vw); height: min(40px, 9vw); }
   .captions { font-size: 15px; }
 }
+
+.device-panel { width: min(320px, calc(100% - 40px)); }
+.device-panel .device-selectors { flex-direction: column; }
+@media (max-width: 480px) {
+  /* make room for the Devices button; mirroring your own preview matters least */
+  .ctrl-btn-wrap:has(#btnFlip) { display: none; }
+}

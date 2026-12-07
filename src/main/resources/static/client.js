@@ -373,8 +373,56 @@ function stopPreview() {
   cancelAnimationFrame(previewAnimFrame);
 }
 
-audioSelect.addEventListener("change", () => { stopPreview(); startPreview(); });
-videoSelect.addEventListener("change", () => { stopPreview(); startPreview(); });
+const onDeviceChange = kind => () => {
+  if (roomName) return switchDevice(kind);
+  stopPreview();
+  startPreview();
+};
+audioSelect.addEventListener("change", onDeviceChange("audio"));
+videoSelect.addEventListener("change", onDeviceChange("video"));
+
+// Swap the mic or camera mid-call without reconnecting anyone
+async function switchDevice(kind) {
+  if (!localStream) return;
+  const select = kind === "audio" ? audioSelect : videoSelect;
+  const old = localStream.getTracks().find(t => t.kind === kind);
+  const open = async id => (await navigator.mediaDevices.getUserMedia(
+    { [kind]: buildConstraints(id, id)[kind] })).getTracks()[0];
+
+  const oldId = old?.getSettings().deviceId;
+  old?.stop(); // many phones can't open a second camera while the first is live
+  let track;
+  try {
+    track = await open(select.value);
+  } catch (e) {
+    console.warn("Could not switch device:", e);
+    showToast("Couldn't use that device", "bi-exclamation-circle");
+    track = await open(oldId).catch(() => null);
+    if (!track) return;
+  }
+  track.enabled = kind === "audio" ? micEnabled : camEnabled;
+  if (old) localStream.removeTrack(old);
+  localStream.addTrack(track);
+
+  // while screen sharing, keep sending the screen (and its sound)
+  const screenHasIt = screenStream?.getTracks().some(t => t.kind === kind);
+  if (kind === "audio" && originalAudioTrack) originalAudioTrack = track;
+  if (!screenHasIt) {
+    peers.forEach(pc => {
+      const sender = pc.getSenders().find(s => s.track?.kind === kind);
+      sender?.replaceTrack(track).catch(e => console.warn("Could not send new device:", e));
+    });
+  }
+  if (!old && peers.size) showToast("Leave and rejoin so others receive this device", "bi-info-circle");
+  if (!screenStream) localVideo.srcObject = localStream;
+  if (kind === "audio") startCallAudioAnalyser(localStream);
+}
+
+$("btnDevices").onclick = () => {
+  $("sharePanel").classList.add("d-none");
+  if (!$("devicePanel").classList.toggle("d-none")) enumerateDevices(); // picks up newly plugged-in devices
+};
+$("closeDevices").onclick = () => $("devicePanel").classList.add("d-none");
 
 previewToggleMic.addEventListener("click", () => {
   micEnabled = !micEnabled;
@@ -750,6 +798,7 @@ async function joinRoom(roomCode) {
   $("shareTelegram").href = `https://t.me/share/url?url=${url}&text=${text}`;
   $("shareEmail").href    = `mailto:?subject=${encodeURIComponent("Join my video call on Voceo")}&body=${text}%20${url}`;
   stopPreview();
+  $("devicePanel").append(document.querySelector(".device-selectors"));
   divRoomConfig.classList.add("d-none");
   roomDiv.classList.remove("d-none");
   showControls();
@@ -808,6 +857,7 @@ async function copyMeetingLink(room) {
 
 if (btnShareCall) {
   btnShareCall.onclick = () => {
+    $("devicePanel").classList.add("d-none");
     $("sharePanel").classList.toggle("d-none");
   };
 }

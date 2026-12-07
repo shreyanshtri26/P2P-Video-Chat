@@ -8,7 +8,8 @@ const LOCAL_IP_ADDRESS = window.location.hostname; // used only in local dev
 const $ = id => document.getElementById(id);
 
 const btnConnect       = $("btnConnect");
-const btnShareLink     = $("btnShareLink");
+const btnCreateRoom    = $("btnCreateRoom");
+const btnJoinRoom      = $("btnJoinRoom");
 const btnShareCall     = $("btnShareCall");
 const btnToggleVideo   = $("toggleVideo");
 const btnToggleAudio   = $("toggleAudio");
@@ -42,6 +43,10 @@ const videoSelect      = $("videoSelect");
 // ── Mesh State ────────────────────────────────────────────
 const peers = new Map();   // peerId -> RTCPeerConnection
 let myId        = null;
+let myName      = "";
+const peerNames = new Map(); // peerId -> display name
+const nameOf = id => peerNames.get(id) || `Peer (${id.substring(0, 4)})`;
+const rememberName = (id, name) => { if (name) peerNames.set(id, String(name).slice(0, 30)); };
 let roomName    = null;
 let localStream = null;
 let localMirrored = true;
@@ -143,7 +148,7 @@ function pinElement(el) {
   }
   
   miniPips.forEach((pip, index) => {
-    pip.style.right = `${20 + index * 190}px`;
+    pip.style.right = `calc(12px + ${index} * (var(--pip-w) + 8px))`;
     pip.style.bottom = "110px";
     pip.style.left = "auto";
     pip.style.top = "auto";
@@ -181,7 +186,7 @@ function addVideoTile(peerId, stream) {
 
   const label = document.createElement("div");
   label.className = "tile-label";
-  label.textContent = `Peer (${peerId.substring(0, 4)})`;
+  label.textContent = nameOf(peerId);
 
   tile.appendChild(video);
   tile.appendChild(label);
@@ -669,46 +674,76 @@ async function acquireStream() {
 }
 
 // ═══════════════════════════════════════════════════════════
+//  ROOM CODE GENERATION
+// ═══════════════════════════════════════════════════════════
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return Array.from({ length: 5 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+}
+
+// Create / Join stay greyed out until the room name has 3 characters
+function syncRoomButtons() {
+  btnCreateRoom.disabled = btnJoinRoom.disabled = roomNameInput.value.trim().length < 3;
+}
+roomNameInput.addEventListener("input", syncRoomButtons);
+
+$("btnRandom").onclick = () => { roomNameInput.value = generateRoomCode(); syncRoomButtons(); };
+
+// ═══════════════════════════════════════════════════════════
 //  JOIN
 // ═══════════════════════════════════════════════════════════
+
+function joinRoom(roomCode) {
+  if (!roomCode) { showToast("Please enter a room name", "bi-exclamation-circle"); return; }
+  roomName = roomCode;
+  myName = $("userName").value.trim() || `Guest-${Math.floor(1000 + Math.random() * 9000)}`;
+  $("selfLabel").textContent = `${myName} (You)`;
+  ctrlRoomName.textContent  = roomName;
+  roomLabel.textContent     = roomName;
+  const url = encodeURIComponent(meetingUrl(roomName));
+  const text = encodeURIComponent(`Join my video call! Room: ${roomName}`);
+  $("shareWhatsApp").href = `https://wa.me/?text=${text}%20${url}`;
+  $("shareTelegram").href = `https://t.me/share/url?url=${url}&text=${text}`;
+  $("shareEmail").href    = `mailto:?subject=${encodeURIComponent("Join my video call on Voceo")}&body=${text}%20${url}`;
+  stopPreview();
+  socket.emit("joinRoom", roomName);
+  divRoomConfig.classList.add("d-none");
+  roomDiv.classList.remove("d-none");
+  showControls();
+}
 
 if (btnConnect) {
   btnConnect.onclick = () => {
     const val = roomNameInput.value.trim();
-    if (!val) { showToast("Please enter a room name", "bi-exclamation-circle"); return; }
-    roomName = val;
-    ctrlRoomName.textContent  = roomName;
-    roomLabel.textContent     = roomName;
-    stopPreview();
-    socket.emit("joinRoom", roomName);
-    divRoomConfig.classList.add("d-none");
-    roomDiv.classList.remove("d-none");
-    showControls();
+    joinRoom(val);
+  };
+}
+
+// Create Room - uses the typed (or shuffled) name
+if (btnCreateRoom) {
+  btnCreateRoom.onclick = () => {
+    const roomCode = roomNameInput.value.trim();
+    roomNameInput.value = roomCode;
+    joinRoom(roomCode);
+    showToast(`Room created: ${roomCode}`, "bi-plus-circle-fill");
+  };
+}
+
+// Join Room - uses entered code to join existing room
+if (btnJoinRoom) {
+  btnJoinRoom.onclick = () => {
+    const val = roomNameInput.value.trim();
+    if (!val) { showToast("Please enter a room code to join", "bi-exclamation-circle"); return; }
+    joinRoom(val);
   };
 }
 
 // Share link functionality
-async function shareMeetingLink(roomName) {
-  const shareUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(roomName)}`;
-  const shareTitle = "Join my video call on Voceo";
-  const shareText = `Join my video call! Room: ${roomName}`;
+const meetingUrl = room => `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(room)}`;
 
-  // Try Web Share API first (native sharing on mobile - WhatsApp, Email, etc.)
-  if (navigator.share) {
-    try {
-      await navigator.share({
-        title: shareTitle,
-        text: shareText,
-        url: shareUrl
-      });
-      showToast("Link shared successfully!", "bi-check-circle");
-      return;
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        console.warn("Web Share API failed, falling back to clipboard", err);
-      }
-    }
-  }
+async function copyMeetingLink(room) {
+  const shareUrl = meetingUrl(room);
 
   // Fallback: Copy to clipboard
   try {
@@ -726,20 +761,24 @@ async function shareMeetingLink(roomName) {
   }
 }
 
-if (btnShareLink) {
-  btnShareLink.onclick = () => {
-    const val = roomNameInput.value.trim();
-    if (!val) { showToast("Please enter a room name first", "bi-exclamation-circle"); return; }
-    shareMeetingLink(val);
-  };
-}
 
 if (btnShareCall) {
   btnShareCall.onclick = () => {
-    if (roomName) {
-      shareMeetingLink(roomName);
-    }
+    $("sharePanel").classList.toggle("d-none");
   };
+}
+
+$("closeShare").onclick  = () => $("sharePanel").classList.add("d-none");
+$("btnCopyCall").onclick = () => copyMeetingLink(roomName);
+
+// Native share sheet (every installed app); only shown where the browser has it
+if (navigator.share) {
+  $("btnShareMore").classList.remove("d-none");
+  $("btnShareMore").onclick = () => navigator.share({
+    title: "Join my video call on Voceo",
+    text: `Join my video call! Room: ${roomName}`,
+    url: meetingUrl(roomName)
+  }).catch(err => { if (err.name !== "AbortError") console.warn("Share failed:", err); });
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -764,7 +803,7 @@ on("joined", async (data) => {
     try {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      socket.emit("offer", { type: "offer", sdp: offer, room: roomName, targetId: peerId });
+      socket.emit("offer", { type: "offer", name: myName, sdp: offer, room: roomName, targetId: peerId });
     } catch (e) {
       console.error("Error creating offer to", peerId, e);
     }
@@ -780,12 +819,13 @@ on("peerJoined", (newPeerId) => {
 // Incoming offer from a peer that just joined
 on("offer", async (payload) => {
   const fromId = payload.fromId;
+  rememberName(fromId, payload.name);
   const pc = createPeerConnection(fromId);
   try {
     await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    socket.emit("answer", { type: "answer", sdp: answer, room: roomName, targetId: fromId });
+    socket.emit("answer", { type: "answer", name: myName, sdp: answer, room: roomName, targetId: fromId });
   } catch (e) {
     console.error("Error handling offer from", fromId, e);
   }
@@ -795,6 +835,7 @@ on("offer", async (payload) => {
 on("answer", async (payload) => {
   const fromId = payload.fromId;
   const pc = peers.get(fromId);
+  rememberName(fromId, payload.name);
   if (pc && pc.signalingState === "have-local-offer") {
     try {
       await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
@@ -860,7 +901,7 @@ on("full", () => {
     const y = Math.max(0, Math.min(e.clientY - oy, window.innerHeight - pip.offsetHeight));
     pip.style.right  = "auto";
     pip.style.bottom = "auto";
-    pip.style.left = x + "px";
+    pip.style.left = `min(${x}px, 100% - ${pip.offsetWidth}px)`; // stays visible when chat narrows the screen
     pip.style.top  = y + "px";
   });
 
@@ -883,10 +924,34 @@ on("full", () => {
 
 window.addEventListener("DOMContentLoaded", () => {
   startPreview();
+  // Enter presses the visible tab's button (no-op while it is disabled)
   roomNameInput.addEventListener("keydown", e => {
-    if (e.key === "Enter") btnConnect.click();
+    if (e.key === "Enter") document.querySelector(".tab-pane.active .join-btn").click();
   });
+  $("userName").addEventListener("keydown", e => {
+    if (e.key === "Enter") document.querySelector(".tab-pane.active .join-btn").click();
+  });
+  syncRoomButtons(); // browser may restore a typed value on reload
   fetchServerInfo();
+
+  // Tab switching functionality
+  const tabBtns = document.querySelectorAll('.tab-btn');
+  const tabPanes = document.querySelectorAll('.tab-pane');
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tabId = btn.getAttribute('data-tab');
+
+      // Remove active class from all tabs and panes
+      tabBtns.forEach(b => b.classList.remove('active'));
+      tabPanes.forEach(p => p.classList.remove('active'));
+
+      // Add active class to clicked tab and corresponding pane
+      btn.classList.add('active');
+      $("btnRandom").classList.toggle("d-none", tabId !== "create");
+      document.getElementById(`tab-${tabId}`).classList.add('active');
+    });
+  });
 
   // Check for room parameter in URL
   const urlParams = new URLSearchParams(window.location.search);
@@ -894,12 +959,13 @@ window.addEventListener("DOMContentLoaded", () => {
 
   if (roomParam) {
     roomNameInput.value = roomParam;
-    // Auto-join if room is provided in URL
-    setTimeout(() => {
-      if (btnConnect) {
-        btnConnect.click();
-      }
-    }, 500);
+    syncRoomButtons();
+    // Switch to join tab
+    const joinTabBtn = document.querySelector('.tab-btn[data-tab="join"]');
+    if (joinTabBtn) {
+      joinTabBtn.click();
+    }
+    // No auto-join: the invitee gets a chance to type a name first
   }
 });
 
@@ -943,6 +1009,19 @@ async function fetchServerInfo() {
     chipText.textContent = label;
     chip.classList.remove("d-none");
 
+    // Upgrade the IP guess to the device's real location, if the user allows it
+    navigator.geolocation?.getCurrentPosition(async ({ coords }) => {
+      try {
+        // rounded to ~1 km: enough for a place name, without sending the exact spot
+        const geo = await (await fetch("https://api.bigdatacloud.net/data/reverse-geocode-client" +
+          `?latitude=${coords.latitude.toFixed(2)}&longitude=${coords.longitude.toFixed(2)}&localityLanguage=en`)).json();
+        const place = geo.city || geo.locality;
+        if (place) badgeText.textContent = chipText.textContent = `${place}, ${geo.countryCode}`;
+      } catch (e) {
+        console.warn("Could not name the location:", e);
+      }
+    }, e => console.warn("Location not shared:", e.message));
+
   } catch {
     if (badge) {
       badge.classList.add("offline");
@@ -966,17 +1045,18 @@ const chatBadge    = $("chatBadge");
 toggleChat.addEventListener("click", () => {
   chatOpen = !chatOpen;
   chatPanel.classList.toggle("hidden", !chatOpen);
+  roomDiv.classList.toggle("chat-open", chatOpen);
   if (chatOpen) {
     unreadCount = 0;
     chatBadge.textContent = "0";
     chatBadge.classList.add("d-none");
-    chatInput.focus();
   }
 });
 
 closeChat.addEventListener("click", () => {
   chatOpen = false;
   chatPanel.classList.add("hidden");
+  roomDiv.classList.remove("chat-open");
 });
 
 function sendChatMessage() {
@@ -985,6 +1065,7 @@ function sendChatMessage() {
   
   socket.emit("chatMessage", {
     room: roomName,
+    name: myName,
     message: text
   });
   
@@ -994,6 +1075,7 @@ function sendChatMessage() {
 sendChatBtn.addEventListener("click", sendChatMessage);
 chatInput.addEventListener("keydown", e => {
   if (e.key === "Enter") sendChatMessage();
+  if (e.key === "Escape") { chatInput.blur(); closeChat.click(); }
 });
 
 on("chatMessage", (payload) => {
@@ -1002,20 +1084,24 @@ on("chatMessage", (payload) => {
   msgEl.className = `chat-msg ${isMe ? "me" : ""}`;
   
   const time = new Date(payload.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const sender = isMe ? "You" : `Peer (${payload.fromId.substring(0, 4)})`;
+  rememberName(payload.fromId, payload.name);
+  const sender = isMe ? "You" : nameOf(payload.fromId);
   
-  msgEl.innerHTML = `
-    <div class="chat-msg-header">
-      <span class="chat-msg-sender">${sender}</span>
-      <span class="chat-msg-time">${time}</span>
-    </div>
-    <div class="chat-msg-text">${payload.message}</div>
-  `;
-  
+  // textContent only: names and messages come from other users
+  const el = (cls, content) => {
+    const node = document.createElement("div");
+    node.className = cls;
+    if (content !== undefined) node.textContent = content;
+    return node;
+  };
+  const header = el("chat-msg-header");
+  header.append(el("chat-msg-sender", sender), el("chat-msg-time", time));
+  msgEl.append(header, el("chat-msg-text", payload.message));
+
   chatMessages.appendChild(msgEl);
   chatMessages.scrollTop = chatMessages.scrollHeight;
 
-  if (!isMe) {
+  if (!isMe && !chatOpen) {
     showToast(`${sender}: ${payload.message}`, "bi-chat-dots-fill");
   }
 
@@ -1031,7 +1117,7 @@ on("chatMessage", (payload) => {
 // ═══════════════════════════════════════════════════════════
 
 document.addEventListener("keydown", (e) => {
-  if (document.activeElement === $("chatInput") || document.activeElement === $("roomName")) return;
+  if (e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
 
   const k = e.key.toLowerCase();
   if (k === 'm') {
@@ -1044,7 +1130,7 @@ document.addEventListener("keydown", (e) => {
     $("toggleChat").click();
   } else if (k === 's') {
     if (roomName) {
-      shareMeetingLink(roomName);
+      btnShareCall.click();
     } else {
       $("btnScreenShare").click();
     }
